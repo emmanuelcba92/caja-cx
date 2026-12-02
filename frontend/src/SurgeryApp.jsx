@@ -50,7 +50,8 @@ import {
   MessageSquare,
   Pin,
   Sun,
-  Moon
+  Moon,
+  FileSpreadsheet
 } from 'lucide-react';
 import { deleteApp } from 'firebase/app';
 import presupuestoCodigosService, {
@@ -75,6 +76,7 @@ import AccessManager from './components/AccessManager';
 import DataImporter from './components/DataImporter.jsx';
 import ConsentimientosView from './components/ConsentimientosView';
 import QuirofanoReportModal from './components/QuirofanoReportModal';
+import ExportAuthorizedExcelModal from './components/ExportAuthorizedExcelModal';
 import WhatsAppModal from './components/WhatsAppModal';
 import WhatsAppTemplatesAdmin from './components/WhatsAppTemplatesAdmin';
 import SurgicalDashboardView from './components/SurgicalDashboardView';
@@ -2216,6 +2218,7 @@ export default function SurgeryApp({ initialTab, lowPerfMode }) {
   const [uploadingFile, setUploadingFile] = useState(false);
   const [previewImage, setPreviewImage] = useState(null);
   const [quirofanoModalDate, setQuirofanoModalDate] = useState(null);
+  const [showExportExcelModal, setShowExportExcelModal] = useState(false);
   const [whatsAppModalSurgery, setWhatsAppModalSurgery] = useState(null);
   const [customTemplates, setCustomTemplates] = useState([]);
   const [showSaveTemplateModal, setShowSaveTemplateModal] = useState(false);
@@ -5433,15 +5436,28 @@ export default function SurgeryApp({ initialTab, lowPerfMode }) {
                       )}
                     </div>
 
-                    {/* Botón Imprimir Grilla Quirófano del día */}
-                    <button
-                      onClick={() => setQuirofanoModalDate(dateFilter || new Date().toISOString().split('T')[0])}
-                      className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-blue-600/10 hover:bg-blue-600/20 text-blue-600 text-xs font-black uppercase tracking-wider border border-blue-500/20 transition-all active:scale-95 self-start sm:self-auto"
-                      title="Generar e imprimir grilla diaria para quirófano"
-                    >
-                      <Printer size={14} />
-                      <span>Grilla Quirófano</span>
-                    </button>
+                    {/* Botones de Grilla Quirófano y Exportación Excel */}
+                    <div className="flex items-center gap-2 flex-wrap self-start sm:self-auto">
+                      <button
+                        onClick={() => setQuirofanoModalDate(dateFilter || new Date().toISOString().split('T')[0])}
+                        className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-blue-600/10 hover:bg-blue-600/20 text-blue-600 text-xs font-black uppercase tracking-wider border border-blue-500/20 transition-all active:scale-95"
+                        title="Generar e imprimir grilla diaria para quirófano"
+                      >
+                        <Printer size={14} />
+                        <span>Grilla Quirófano</span>
+                      </button>
+
+                      {currentTab === 'Gestión' && (
+                        <button
+                          onClick={() => setShowExportExcelModal(true)}
+                          className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-600/10 hover:bg-emerald-600/20 text-emerald-700 dark:text-emerald-400 text-xs font-black uppercase tracking-wider border border-emerald-500/20 transition-all active:scale-95"
+                          title="Exportar cirugías autorizadas a Excel"
+                        >
+                          <FileSpreadsheet size={14} />
+                          <span>Exportar Excel</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {/* Filter Bar */}
@@ -7575,6 +7591,15 @@ export default function SurgeryApp({ initialTab, lowPerfMode }) {
           date={quirofanoModalDate}
           surgeries={surgeries}
           onClose={() => setQuirofanoModalDate(null)}
+        />
+      )}
+
+      {/* MODAL EXPORTAR EXCEL CIRUGÍAS AUTORIZADAS */}
+      {showExportExcelModal && (
+        <ExportAuthorizedExcelModal
+          surgeries={surgeries}
+          defaultDate={dateFilter || ''}
+          onClose={() => setShowExportExcelModal(false)}
         />
       )}
 
