@@ -9,6 +9,17 @@ const saveAs = (blob, filename) => { const url = URL.createObjectURL(blob); cons
 
 import { professionalSettlement, settlementGroups } from './utils/professionalSettlement.js';
 
+function receiptReference(rows) {
+  const names = new Map();
+  for (const row of rows) {
+    if (row.isTransfer || !row.displayName) continue;
+    const dni = String(row.dni ?? '').replace(/[.\s-]/g, '');
+    const identity = /^\d{7,8}$/.test(dni) && !/^0+$/.test(dni) ? `dni:${dni}` : row.recordKey;
+    if (!names.has(identity)) names.set(identity, row.displayName);
+  }
+  return Array.from(names.values()).join(', ').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+}
+
 export default function LiquidacionView({ history, setHistory, currentUser, professionals, isReadOnly = false }) {
   const today = new Date().toISOString().split('T')[0];
   const currentMonth = new Date().getMonth() + 1;
@@ -414,11 +425,7 @@ export default function LiquidacionView({ history, setHistory, currentUser, prof
   };
 
   const handlePrintReceipt = (rows, pesos, dolares) => {
-    const nonTransfer = rows.filter(r => !r.isTransfer);
-    const allRef = settlementGroups(nonTransfer).map(group =>
-      `${group.displayName || '-'} (${group.components.map(c => c.liqCurrency + ' ' + formatMoney(c.liqAmount)).join(' / ')})`
-    ).join(', ');
-
+    const allRef = receiptReference(rows);
     const printWin = window.open('', '_blank', 'height=800,width=800');
     if (!printWin) return;
     selectionPrintWindow.current = printWin;
@@ -453,8 +460,8 @@ export default function LiquidacionView({ history, setHistory, currentUser, prof
       <table>
         <thead><tr><th>M. de Pago</th><th>Número</th><th>F. Cobro</th><th class="text-right">Importe</th></tr></thead>
         <tbody>
-          ${pesos > 0 || dolares === 0 ? `<tr><td>Efectivo</td><td></td><td></td><td class="text-right" style="font-weight:700">$ ${formatMoney(pesos > 0 ? pesos : 0)}</td></tr>` : ''}
-          ${dolares > 0 ? `<tr><td>Dólares</td><td></td><td></td><td class="text-right" style="font-weight:700">U$D ${formatMoney(dolares)}</td></tr>` : ''}
+          ${pesos > 0 || dolares === 0 ? `<tr><td>Efectivo</td><td></td><td></td><td class="text-right" style="font-weight:700">ARS ${formatMoney(pesos > 0 ? pesos : 0)}</td></tr>` : ''}
+          ${dolares > 0 ? `<tr><td>Dólares</td><td></td><td></td><td class="text-right" style="font-weight:700">USD ${formatMoney(dolares)}</td></tr>` : ''}
         </tbody>
       </table>
       <div class="signature"><div class="sig-line"><p>Recibí conforme</p></div></div>
@@ -509,14 +516,12 @@ export default function LiquidacionView({ history, setHistory, currentUser, prof
   };
 
   const buildReceiptHTML = (profName, data) => {
-    const nonTransfer = data.rows.filter(r => !r.isTransfer);
-    const refNames = nonTransfer.filter((r, i, all) => all.findIndex(other => other.recordKey === r.recordKey) === i).map(r => r.displayName).filter(Boolean);
-    const allRef = refNames.join(', ');
+    const allRef = receiptReference(data.rows);
     return `<div class="page"><div style="text-align:center;margin-bottom:20px"><img src="${window.location.origin}/coat_logo.png" onerror="this.style.display='none'" style="height:55px"></div>
       <dl class="meta"><dt>Fecha:</dt><dd>${startDate === endDate ? formatDate(startDate) : `${formatDate(startDate)} al ${formatDate(endDate)}`}</dd><dt>Movimiento:</dt><dd>Egreso</dd><dt>Concepto:</dt><dd>${buildReceiptConcept(profName)}</dd><dt>Referencia:</dt><dd style="font-size:10pt">${allRef || '-'}</dd></dl>
       <table><thead><tr><th>M. de Pago</th><th>Número</th><th>F. Cobro</th><th class="text-right">Importe</th></tr></thead><tbody>
-      ${data.totalPesos > 0 || data.totalDolares === 0 ? `<tr><td>Efectivo</td><td></td><td></td><td class="text-right" style="font-weight:700">$ ${formatMoney(data.totalPesos > 0 ? data.totalPesos : 0)}</td></tr>` : ''}
-      ${data.totalDolares > 0 ? `<tr><td>Dólares</td><td></td><td></td><td class="text-right" style="font-weight:700">U$D ${formatMoney(data.totalDolares)}</td></tr>` : ''}
+      ${data.totalPesos > 0 || data.totalDolares === 0 ? `<tr><td>Efectivo</td><td></td><td></td><td class="text-right" style="font-weight:700">ARS ${formatMoney(data.totalPesos > 0 ? data.totalPesos : 0)}</td></tr>` : ''}
+      ${data.totalDolares > 0 ? `<tr><td>Dólares</td><td></td><td></td><td class="text-right" style="font-weight:700">USD ${formatMoney(data.totalDolares)}</td></tr>` : ''}
       </tbody></table><div class="signature"><div class="sig-line"><p>Recibí conforme</p></div></div></div>`;
   };
 
