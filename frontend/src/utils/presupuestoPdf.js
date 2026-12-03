@@ -192,6 +192,8 @@ export async function createPresupuestoPdfDocument(quote, options = {}) {
   if (isObraSocial) {
     cursorY += 1.5;
     await writeSimpleLine(`O. Soc. ${quote.obraSocial || ''}`, {
+      x: PDF_LAYOUT.PAGE_WIDTH / 2,
+      align: 'center',
       fontSize: 10.5,
       bold: true,
     });

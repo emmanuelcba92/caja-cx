@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { FileText, Printer, Trash2, MinusCircle, Plus, X, Download, Calendar } from 'lucide-react';
 import { formatMoney } from './CajaView';
 import { isSameProf, getCanonicalProf, isIgnoredProf, buildReceiptConcept } from './utils/profUtils';
@@ -7,7 +7,7 @@ import { loadFirestoreLiquidations, updateCajaTransferStatus } from './utils/liq
 
 const saveAs = (blob, filename) => { const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = filename; a.click(); URL.revokeObjectURL(url); };
 
-const cleanName = (name) => name?.replace(/\s*\(\s*Liq\.?\s*Manual\s*\)/gi, '').trim() || '';
+import { professionalSettlement, settlementGroups } from './utils/professionalSettlement.js';
 
 export default function LiquidacionView({ history, setHistory, currentUser, professionals, isReadOnly = false }) {
   const today = new Date().toISOString().split('T')[0];
@@ -174,13 +174,7 @@ export default function LiquidacionView({ history, setHistory, currentUser, prof
     } else {
       list = allEntries.filter(h => h.fecha >= startDate && h.fecha <= endDate);
     }
-    const seen = new Set();
-    return list.filter(h => {
-      const key = h.id || `${h.fecha}_${h.paciente}_${h.prof_1}_${h.pesos}_${h.dolares}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
+    return list;
   }, [allEntries, startDate, endDate, dateMode, selectedMonth, selectedYear]);
 
   const profsWithData = useMemo(() => {
@@ -194,17 +188,6 @@ export default function LiquidacionView({ history, setHistory, currentUser, prof
     });
   }, [availableProfs, dateEntries]);
 
-  const filtered = useMemo(() => {
-    if (!selectedProf) return [];
-    return allEntries.filter(h => {
-      if (h.fecha < startDate || h.fecha > endDate) return false;
-      return isSameProf(h.prof_1, selectedProf) ||
-             isSameProf(h.prof_2, selectedProf) ||
-             isSameProf(h.prof_3, selectedProf) ||
-             isSameProf(h.anestesista, selectedProf);
-    });
-  }, [allEntries, selectedProf, startDate, endDate]);
-
   const dayPatients = useMemo(() => {
     const seen = new Set();
     return history.filter(h => h.fecha === manualForm.date && !h.isManualLiquidation)
@@ -217,36 +200,20 @@ export default function LiquidacionView({ history, setHistory, currentUser, prof
       .sort((a, b) => a.date.localeCompare(b.date));
   }, [deductions, selectedProf, startDate, endDate]);
 
-  const liquidationData = useMemo(() => {
-    let totalPesos = 0, totalDolares = 0;
-    const rows = filtered.map(h => {
-      let liqAmount = 0, liqCurrency = 'ARS';
-      let cobroPesos = parseFloat(h.pesos) || 0;
-      let cobroDolares = parseFloat(h.dolares) || 0;
-
-      if (isSameProf(h.prof_1, selectedProf)) { liqAmount = parseFloat(h.liq_prof_1) || 0; liqCurrency = h.liq_prof_1_currency || 'ARS'; }
-      else if (isSameProf(h.prof_2, selectedProf)) { liqAmount = parseFloat(h.liq_prof_2) || 0; liqCurrency = h.liq_prof_2_currency || 'ARS'; }
-      else if (isSameProf(h.prof_3, selectedProf)) { liqAmount = parseFloat(h.liq_prof_3) || 0; liqCurrency = h.liq_prof_3_currency || 'ARS'; }
-      else if (isSameProf(h.anestesista, selectedProf)) { liqAmount = parseFloat(h.liq_anestesista) || 0; liqCurrency = h.liq_anestesista_currency || 'ARS'; }
-
-      const isTransfer = h.isTransfer || false;
-      const isManual = h.isManualLiquidation || h.paciente?.toLowerCase().includes('(liq. manual)');
-
-      if (!isTransfer) {
-        if (liqCurrency === 'USD') totalDolares += liqAmount;
-        else totalPesos += liqAmount;
-      }
-
-      return { ...h, liqAmount, liqCurrency, cobroPesos, cobroDolares, key: h.id, isTransfer, isManual, displayName: isManual ? cleanName(h.paciente) : h.paciente };
-    }).filter(r => r.liqAmount > 0 || r.isManual);
-
-    rows.sort((a, b) => {
-      if (a.isManual !== b.isManual) return a.isManual ? 1 : -1;
-      return 0;
-    });
-
-    return { rows, totalPesos, totalDolares };
-  }, [filtered, selectedProf]);
+  const liquidationData = useMemo(() => professionalSettlement(dateEntries, selectedProf), [dateEntries, selectedProf]);
+  const selectionPrintWindow = useRef(null);
+  const [selectedRows, setSelectedRows] = useState(new Set());
+  const partial = selectedRows.size > 0;
+  const groups = useMemo(() => settlementGroups(liquidationData.rows), [liquidationData]);
+  const printGroups = partial ? groups.filter(group => selectedRows.has(group.key) && group.identified) : groups;
+  const printRows = printGroups.flatMap(group => group.components);
+  const staleSelection = partial && printGroups.length !== selectedRows.size;
+  const toggleReceiptRow = key => setSelectedRows(previous => {
+    const next = new Set(previous);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    return next;
+  });
 
   const totalDedPesos = profDeductions.filter(d => d.currency !== 'USD').reduce((a, d) => a + Math.abs(d.amount || 0), 0);
   const totalDedUSD = profDeductions.filter(d => d.currency === 'USD').reduce((a, d) => a + Math.abs(d.amount || 0), 0);
@@ -386,9 +353,10 @@ export default function LiquidacionView({ history, setHistory, currentUser, prof
     }
   };
 
-  const handlePrintDetail = () => {
+  const handlePrintDetail = (included, deductionsToPrint, pesos, dolares) => {
     const isM2 = selectedModel === '2';
-    const rows = liquidationData.rows.map(r => {
+    const rows = settlementGroups(included).map(r => {
+      const { cobroPesos, cobroDolares } = r;
       const isT = r.isTransfer;
       const isM = r.isManual;
       const bgColor = isT ? '#fffbeb' : isM ? '#f0fdf4' : '';
@@ -398,17 +366,18 @@ export default function LiquidacionView({ history, setHistory, currentUser, prof
           <div style="font-weight:700">${r.displayName || '-'}</div>
           <div style="font-size:9px;color:#666">${r.dni || ''} ${r.dni && r.obra_social ? ' - ' : ''} ${r.obra_social || ''}${isT ? ' <span style="color:#d97706;font-weight:700">TRANSFERENCIA</span>' : ''}${isM ? ' <span style="color:#059669;font-weight:700">MANUAL</span>' : ''}</div>
         </td>
-        ${!isM2 ? `<td style="text-align:right">${r.cobroPesos > 0 ? '$ ' + formatMoney(r.cobroPesos) : '$0,00'}</td>
-        <td style="text-align:right">${r.cobroDolares > 0 ? 'USD ' + formatMoney(r.cobroDolares) : 'USD 0,00'}</td>` : ''}
-        <td style="text-align:right;font-weight:700;${isT ? 'color:#d97706;text-decoration:line-through' : isM ? 'color:#059669' : ''}">${r.liqCurrency === 'USD' ? 'USD ' + formatMoney(r.liqAmount) : '$ ' + formatMoney(r.liqAmount)}</td>
+        ${!isM2 ? `<td style="text-align:right">${cobroPesos > 0 ? '$ ' + formatMoney(cobroPesos) : '$0,00'}</td>
+        <td style="text-align:right">${cobroDolares > 0 ? 'USD ' + formatMoney(cobroDolares) : 'USD 0,00'}</td>` : ''}
+        <td style="text-align:right;font-weight:700;${isT ? 'color:#d97706;text-decoration:line-through' : isM ? 'color:#059669' : ''}">${r.components.map(c => c.liqCurrency + ' ' + formatMoney(c.liqAmount)).join('<br>')}</td>
       </tr>`;
     }).join('');
 
-    const dedRows = profDeductions.map(d => `<tr style="background:#fef2f2"><td>${formatDate(d.date)}</td><td style="font-style:italic;color:#991b1b">${d.desc}</td>${!isM2 ? '<td colspan="2"></td>' : ''}<td style="text-align:right;font-weight:700;color:#dc2626">-${d.currency === 'USD' ? 'USD ' : '$ '}${formatMoney(d.amount)}</td></tr>`).join('');
+    const dedRows = deductionsToPrint.map(d => `<tr style="background:#fef2f2"><td>${formatDate(d.date)}</td><td style="font-style:italic;color:#991b1b">${d.desc}</td>${!isM2 ? '<td colspan="2"></td>' : ''}<td style="text-align:right;font-weight:700;color:#dc2626">-${d.currency === 'USD' ? 'USD ' : '$ '}${formatMoney(d.amount)}</td></tr>`).join('');
     const colSpanTotal = isM2 ? 2 : 4;
 
     const printWin = window.open('', '_blank', 'height=800,width=800');
     if (!printWin) return;
+    selectionPrintWindow.current = printWin;
     printWin.document.write(`<!DOCTYPE html><html><head><title>Liquidación - ${selectedProf}</title><style>
       * { box-sizing: border-box; margin: 0; padding: 0; }
       body { font-family: Arial, sans-serif; font-size: 10.5pt; color: #000; background: #fff; padding: 18px; }
@@ -436,7 +405,7 @@ export default function LiquidacionView({ history, setHistory, currentUser, prof
       <table>
         <thead><tr><th>Fecha</th><th>Paciente</th>${!isM2 ? '<th>Cobro $</th><th>Cobro USD</th>' : ''}<th style="text-align:right">Liquidación</th></tr></thead>
         <tbody>${rows}${dedRows}</tbody>
-        <tfoot><tr class="total-row"><td colspan="${colSpanTotal}" style="text-align:right;border-color:#fff">TOTAL FINAL</td><td style="text-align:right;border-color:#fff;font-size:12pt">${finalPesos > 0 || finalDolares === 0 ? '$ ' + formatMoney(finalPesos > 0 ? finalPesos : 0) : ''}${finalDolares > 0 ? (finalPesos > 0 ? '<br>' : '') + 'USD ' + formatMoney(finalDolares) : ''}</td></tr></tfoot>
+        <tfoot><tr class="total-row"><td colspan="${colSpanTotal}" style="text-align:right;border-color:#fff">TOTAL FINAL</td><td style="text-align:right;border-color:#fff;font-size:12pt">${pesos > 0 || dolares === 0 ? '$ ' + formatMoney(pesos > 0 ? pesos : 0) : ''}${dolares > 0 ? (pesos > 0 ? '<br>' : '') + 'USD ' + formatMoney(dolares) : ''}</td></tr></tfoot>
       </table>
     </div></body></html>`);
     printWin.document.close();
@@ -444,13 +413,15 @@ export default function LiquidacionView({ history, setHistory, currentUser, prof
     setTimeout(() => { printWin.print(); }, 500);
   };
 
-  const handlePrintReceipt = () => {
-    const nonTransfer = liquidationData.rows.filter(r => !r.isTransfer);
-    const refNames = nonTransfer.map(r => r.displayName).filter(Boolean);
-    const allRef = refNames.join(', ');
+  const handlePrintReceipt = (rows, pesos, dolares) => {
+    const nonTransfer = rows.filter(r => !r.isTransfer);
+    const allRef = settlementGroups(nonTransfer).map(group =>
+      `${group.displayName || '-'} (${group.components.map(c => c.liqCurrency + ' ' + formatMoney(c.liqAmount)).join(' / ')})`
+    ).join(', ');
 
     const printWin = window.open('', '_blank', 'height=800,width=800');
     if (!printWin) return;
+    selectionPrintWindow.current = printWin;
     printWin.document.write(`<!DOCTYPE html><html><head><title>Recibo - ${selectedProf}</title><style>
       * { box-sizing: border-box; margin: 0; padding: 0; }
       body { font-family: Arial, sans-serif; font-size: 11pt; color: #000; background: #fff; padding: 24px; }
@@ -482,8 +453,8 @@ export default function LiquidacionView({ history, setHistory, currentUser, prof
       <table>
         <thead><tr><th>M. de Pago</th><th>Número</th><th>F. Cobro</th><th class="text-right">Importe</th></tr></thead>
         <tbody>
-          ${finalPesos > 0 || finalDolares === 0 ? `<tr><td>Efectivo</td><td></td><td></td><td class="text-right" style="font-weight:700">$ ${formatMoney(finalPesos > 0 ? finalPesos : 0)}</td></tr>` : ''}
-          ${finalDolares > 0 ? `<tr><td>Dólares</td><td></td><td></td><td class="text-right" style="font-weight:700">U$D ${formatMoney(finalDolares)}</td></tr>` : ''}
+          ${pesos > 0 || dolares === 0 ? `<tr><td>Efectivo</td><td></td><td></td><td class="text-right" style="font-weight:700">$ ${formatMoney(pesos > 0 ? pesos : 0)}</td></tr>` : ''}
+          ${dolares > 0 ? `<tr><td>Dólares</td><td></td><td></td><td class="text-right" style="font-weight:700">U$D ${formatMoney(dolares)}</td></tr>` : ''}
         </tbody>
       </table>
       <div class="signature"><div class="sig-line"><p>Recibí conforme</p></div></div>
@@ -493,29 +464,22 @@ export default function LiquidacionView({ history, setHistory, currentUser, prof
     setTimeout(() => { printWin.print(); }, 500);
   };
 
+  const printProfessional = output => {
+    if (staleSelection || (selectionPrintWindow.current && !selectionPrintWindow.current.closed)) return;
+    const included = output === 'Recibo' ? printRows.filter(row => !row.isTransfer) : printRows;
+    if (!included.length && (partial || !profDeductions.length)) return;
+    const payable = included.filter(row => !row.isTransfer);
+    const pesos = partial ? payable.reduce((sum, row) => sum + (row.liqCurrency === 'ARS' ? row.liqAmount : 0), 0) : finalPesos;
+    const dolares = partial ? payable.reduce((sum, row) => sum + (row.liqCurrency === 'USD' ? row.liqAmount : 0), 0) : finalDolares;
+    const scope = partial ? 'Selección' : 'Todas las filas elegibles';
+    const summary = `${output} · ${selectedProf}\n${scope}: ${settlementGroups(included).length} operación(es)\nARS ${formatMoney(pesos)} · USD ${formatMoney(dolares)}`;
+    if (!window.confirm(summary + (partial ? '\nSin deducciones del período.' : ''))) return;
+    if (output === 'Recibo') handlePrintReceipt(included, pesos, dolares);
+    else handlePrintDetail(included, partial ? [] : profDeductions, pesos, dolares);
+  };
+
   const calcProfLiq = (entries, profName) => {
-    let totalPesos = 0, totalDolares = 0;
-    // Al generar todas las liquidaciones, usar solamente las operaciones de
-    // este profesional. Antes las entradas manuales de otros profesionales se
-    // conservaban como filas con importe cero y se repetían en cada detalle.
-    const rows = entries.filter(h => (
-      isSameProf(h.prof_1, profName) ||
-      isSameProf(h.prof_2, profName) ||
-      isSameProf(h.prof_3, profName) ||
-      isSameProf(h.anestesista, profName)
-    )).map(h => {
-      let liqAmount = 0, liqCurrency = 'ARS';
-      const cobroPesos = parseFloat(h.pesos) || 0;
-      const cobroDolares = parseFloat(h.dolares) || 0;
-      if (isSameProf(h.prof_1, profName)) { liqAmount = parseFloat(h.liq_prof_1) || 0; liqCurrency = h.liq_prof_1_currency || 'ARS'; }
-      else if (isSameProf(h.prof_2, profName)) { liqAmount = parseFloat(h.liq_prof_2) || 0; liqCurrency = h.liq_prof_2_currency || 'ARS'; }
-      else if (isSameProf(h.prof_3, profName)) { liqAmount = parseFloat(h.liq_prof_3) || 0; liqCurrency = h.liq_prof_3_currency || 'ARS'; }
-      else if (isSameProf(h.anestesista, profName)) { liqAmount = parseFloat(h.liq_anestesista) || 0; liqCurrency = h.liq_anestesista_currency || 'ARS'; }
-      const isTransfer = h.isTransfer || false;
-      const isManual = h.isManualLiquidation || h.paciente?.toLowerCase().includes('(liq. manual)');
-      if (!isTransfer) { if (liqCurrency === 'USD') totalDolares += liqAmount; else totalPesos += liqAmount; }
-      return { ...h, liqAmount, liqCurrency, cobroPesos, cobroDolares, isTransfer, isManual, displayName: isManual ? cleanName(h.paciente) : h.paciente };
-    }).filter(r => r.liqAmount > 0 || r.isManual);
+    const { rows, totalPesos, totalDolares } = professionalSettlement(entries, profName);
     const profDeds = deductions.filter(d => isSameProf(d.profesional, profName) && d.date >= startDate && d.date <= endDate);
     const dedPesos = profDeds.filter(d => d.currency !== 'USD').reduce((a, d) => a + Math.abs(d.amount || 0), 0);
     const dedUSD = profDeds.filter(d => d.currency === 'USD').reduce((a, d) => a + Math.abs(d.amount || 0), 0);
@@ -546,7 +510,7 @@ export default function LiquidacionView({ history, setHistory, currentUser, prof
 
   const buildReceiptHTML = (profName, data) => {
     const nonTransfer = data.rows.filter(r => !r.isTransfer);
-    const refNames = nonTransfer.map(r => r.displayName).filter(Boolean);
+    const refNames = nonTransfer.filter((r, i, all) => all.findIndex(other => other.recordKey === r.recordKey) === i).map(r => r.displayName).filter(Boolean);
     const allRef = refNames.join(', ');
     return `<div class="page"><div style="text-align:center;margin-bottom:20px"><img src="${window.location.origin}/coat_logo.png" onerror="this.style.display='none'" style="height:55px"></div>
       <dl class="meta"><dt>Fecha:</dt><dd>${startDate === endDate ? formatDate(startDate) : `${formatDate(startDate)} al ${formatDate(endDate)}`}</dd><dt>Movimiento:</dt><dd>Egreso</dd><dt>Concepto:</dt><dd>${buildReceiptConcept(profName)}</dd><dt>Referencia:</dt><dd style="font-size:10pt">${allRef || '-'}</dd></dl>
@@ -722,10 +686,10 @@ export default function LiquidacionView({ history, setHistory, currentUser, prof
             {selectedProf && (liquidationData.rows.length > 0 || profDeductions.length > 0) && (
               <>
                 <div className="h-5 w-[1px] bg-slate-300 mx-1 hidden sm:block"></div>
-                <button onClick={handlePrintDetail} className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 transition-all shadow-sm">
+                <button disabled={staleSelection} onClick={() => printProfessional('Detalle')} className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 transition-all shadow-sm">
                   <Printer size={14} /> Imprimir Detalle
                 </button>
-                <button onClick={handlePrintReceipt} className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-purple-600 text-white text-xs font-bold hover:bg-purple-700 transition-all shadow-sm">
+                <button disabled={staleSelection || (!printRows.some(r => !r.isTransfer) && (partial || !profDeductions.length))} onClick={() => printProfessional('Recibo')} className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-purple-600 text-white text-xs font-bold hover:bg-purple-700 transition-all shadow-sm">
                   <FileText size={14} /> Imprimir Recibo
                 </button>
                 <button onClick={handleExportExcel} className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition-all shadow-sm">
@@ -844,9 +808,19 @@ export default function LiquidacionView({ history, setHistory, currentUser, prof
               </div>
             ) : (
               <div className="space-y-3">
-                {liquidationData.rows.map(h => (
+                <div className="flex items-center gap-3 text-sm" aria-live="polite">
+                  {staleSelection ? 'La selección cambió. Revisá las filas o limpiá la selección.' : partial ? `Selección para recibo y detalle: ${selectedRows.size}` : 'Recibo y detalle: todas las filas elegibles del período.'}
+                  {partial && <button type="button" className="underline" onClick={() => setSelectedRows(new Set())}>Limpiar selección</button>}
+                </div>
+                {groups.map(h => (
                   <div key={h.key} className={`border rounded-2xl p-4 hover:shadow-sm transition-all ${h.isTransfer ? 'bg-amber-50 dark:bg-amber-950/20 border-amber-200 dark:border-amber-900/40' : h.isManual ? 'bg-green-50 dark:bg-green-950/20 border-green-200 dark:border-green-900/40' : 'bg-[var(--bg-secondary)]/40 border-[var(--border-main)]'}`}>
                     <div className="flex items-start justify-between gap-4">
+                      <label className="flex items-center gap-1 text-xs">
+                        <input type="checkbox" aria-label={`Seleccionar ${h.displayName} · ${h.fecha}`}
+                          disabled={!h.identified}
+                          checked={selectedRows.has(h.key)} onChange={() => toggleReceiptRow(h.key)} />
+                        Seleccionar
+                      </label>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 mb-1 flex-wrap">
                           <span className="text-xs font-bold text-[var(--text-sub)]">{h.fecha ? h.fecha.split('-').reverse().join('/') : '-'}</span>
@@ -862,13 +836,13 @@ export default function LiquidacionView({ history, setHistory, currentUser, prof
                         <div>
                           {selectedModel === '1' && (
                             <>
-                              {h.cobroPesos > 0 && <p className="text-xs text-[var(--text-sub)]">$ {formatMoney(h.cobroPesos)}</p>}
-                              {h.cobroDolares > 0 && <p className="text-xs text-[var(--text-sub)]">USD {formatMoney(h.cobroDolares)}</p>}
+                              {h.cobroPesos > 0 && <p className="text-xs text-[var(--text-sub)]">Cobro ARS {formatMoney(h.cobroPesos)}</p>}
+                              {h.cobroDolares > 0 && <p className="text-xs text-[var(--text-sub)]">Cobro USD {formatMoney(h.cobroDolares)}</p>}
                             </>
                           )}
-                          <p className={`text-sm font-bold mt-1 ${h.isTransfer ? 'text-amber-600 line-through' : h.isManual ? 'text-green-600' : 'text-blue-600'}`}>
-                            {h.liqCurrency === 'USD' ? 'U$D ' : '$ '}{formatMoney(h.liqAmount)}
-                          </p>
+                          <div className={`text-sm font-bold mt-1 ${h.isTransfer ? 'text-amber-600 line-through' : h.isManual ? 'text-green-600' : 'text-blue-600'}`}>
+                            {h.components.map(c => <p key={c.key}>Honorarios {c.liqCurrency} {formatMoney(c.liqAmount)}</p>)}
+                          </div>
                         </div>
                         {h.isManual && !isReadOnly && (
                           <button

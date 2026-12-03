@@ -152,7 +152,7 @@ export default function PresupuestoPreview({
         </div>
 
         {isObraSocial && (
-          <div style={{ marginTop: '6px', fontSize: '10.5pt', fontWeight: 700 }}>
+          <div style={{ marginTop: '6px', fontSize: '10.5pt', fontWeight: 700, textAlign: 'center' }}>
             O. Soc. {quote.obraSocial}
           </div>
         )}
