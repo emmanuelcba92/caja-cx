@@ -281,7 +281,7 @@ export const PRACTICAS_MEDICAS = [
 ];
 
 export const CODIGOS_SANCOR = [
-  { code: '30518', name: 'SENOS PARANASALES Y SEPTUMPLASTÍA POR VÍA ENDOSCÓPICA' },
+  { code: '030518', name: 'Senos Paranasales y Septumplastia por Vía Endoscópica' },
   { code: '030473', name: 'TURBINOPLASTIA / TURBINECTOMIA POR RADIOFRECUENCIA' },
 ];
 

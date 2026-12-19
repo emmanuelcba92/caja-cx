@@ -47,12 +47,12 @@ test('expandCodes y getCodeName resuelven 030473 solo para SANCOR', () => {
   assert.equal(getCodeName('030473'), '');
 });
 
-test('30518 se ofrece solo para Sancor y conserva el código exacto de cinco dígitos', () => {
-  const name = 'SENOS PARANASALES Y SEPTUMPLASTÍA POR VÍA ENDOSCÓPICA';
-  assert.deepEqual(CODIGOS_SANCOR.filter(c => c.code === '30518'), [{ code: '30518', name }]);
-  assert.equal(searchCodes('30518', false, 'CIRUGIA', 'SANCOR SALUD').some(c => c.code === '30518' && c.name === name), true);
-  assert.equal(searchCodes('30518', false, 'CIRUGIA', 'OSDE').some(c => c.code === '30518'), false);
-  assert.deepEqual(expandCodes('30518', false, false, true), ['30518 ' + name]);
-  assert.equal(getCodeName('30518', 'SANCOR'), name);
-  assert.equal(getCodeName('30518', 'OSDE'), '');
+test('030518 se ofrece solo para Sancor y conserva el código exacto de seis dígitos', () => {
+  const name = 'Senos Paranasales y Septumplastia por Vía Endoscópica';
+  assert.deepEqual(CODIGOS_SANCOR.filter(c => c.code === '030518'), [{ code: '030518', name }]);
+  assert.equal(searchCodes('030518', false, 'CIRUGIA', 'SANCOR SALUD').some(c => c.code === '030518' && c.name === name), true);
+  assert.equal(searchCodes('030518', false, 'CIRUGIA', 'OSDE').some(c => c.code === '030518'), false);
+  assert.deepEqual(expandCodes('030518', false, false, true), ['030518 ' + name]);
+  assert.equal(getCodeName('030518', 'SANCOR'), name);
+  assert.equal(getCodeName('030518', 'OSDE'), '');
 });
